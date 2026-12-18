@@ -39,7 +39,10 @@ export default function Home() {
   const [batchError, setBatchError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const API_URL = process.env.NEXT_PUBLIC_PREDICTION_API_URL ?? "http://127.0.0.1:8000/predict";
+  const defaultApiUrl = process.env.NODE_ENV === "production"
+    ? "https://ecommerce-churn-predictor-lsvw.onrender.com/predict"
+    : "http://127.0.0.1:8000/predict";
+  const API_URL = process.env.NEXT_PUBLIC_PREDICTION_API_URL || defaultApiUrl;
 
   // --- MANUAL ENTRY LOGIC ---
   const handleManualSubmit = async (e: FormEvent<HTMLFormElement>) => {

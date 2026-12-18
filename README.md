@@ -42,7 +42,7 @@ npm ci
 npm run dev
 ```
 
-Open <http://localhost:3000>. Upload a CSV or Excel sheet with `days_since_purchase`, `order_count`, and `total_spend`. Enter spend in GBP. For a deployed frontend set `NEXT_PUBLIC_PREDICTION_API_URL` to the deployed API's complete `/predict` URL and set `CORS_ORIGINS` on the server to the deployed frontend's origin.
+Open <http://localhost:3000>. Upload a CSV or Excel sheet with `days_since_purchase`, `order_count`, and `total_spend`. Enter spend in GBP. Production builds default to the project's Render API, and the API allows the project's Vercel frontend by default. For another environment, set `NEXT_PUBLIC_PREDICTION_API_URL` to the complete prediction endpoint and set the backend's `CORS_ORIGINS` to the frontend origin. To use a local API from a local production build, copy `frontend/.env.example` to `frontend/.env.local` before building.
 
 ## Retrain
 

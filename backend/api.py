@@ -8,7 +8,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="Retail purchase inactivity")
-origins = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
+origins = os.getenv(
+    "CORS_ORIGINS",
+    "http://localhost:3000,http://127.0.0.1:3000,https://ecommerce-churn-predictor.vercel.app",
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in origins.split(",") if origin.strip()],
@@ -24,6 +27,7 @@ class CustomerData(BaseModel):
     total_spend: float = Field(gt=0, allow_inf_nan=False)
 
 
+@app.post("/", include_in_schema=False)
 @app.post("/predict")
 def predict_churn(data: CustomerData):
     inputs = pd.DataFrame([data.model_dump()], columns=model.feature_names_in_)
