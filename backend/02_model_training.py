@@ -1,40 +1,64 @@
-import pandas as pd
-from sklearn.model_selection import train_test_split
-from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score
+"""Fit logistic regression and evaluate on the later retail cohort."""
+
+import argparse
+import json
+from pathlib import Path
+
 import joblib
+import numpy as np
+import pandas as pd
+from sklearn.dummy import DummyClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, average_precision_score, brier_score_loss, roc_auc_score
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
-# ACT 1: LOAD THE DATA
-print("Loading cleaned dataset...")
-df = pd.read_csv('backend/cleaned_dataset.csv')
+ROOT = Path(__file__).resolve().parent
+FEATURES = ["days_since_purchase", "order_count", "total_spend"]
+TARGET = "inactive_next_90_days"
 
-# ACT 2: SEPARATE FEATURES AND TARGET
-# X contains everything except the churn column (our inputs)
-# y contains only the churn column (our output/prediction target)
-X = df.drop('churn', axis=1)
-y = df['churn']
 
-# ACT 3: SPLIT THE DATA
-# We use 80% of the data to train the model, and hold back 20% to test it
-print("Splitting data into train and test sets...")
-X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+def logistic_model():
+    return make_pipeline(FunctionTransformer(np.log1p), StandardScaler(), LogisticRegression())
 
-# ACT 4: TRAIN THE MODEL
-print("Training the Logistic Regression model...")
-model = LogisticRegression()
-model.fit(X_train, y_train)
 
-# ACT 5: TEST THE MODEL
-# We ask the model to predict outcomes for the 20% of data it hasn't seen yet
-predictions = model.predict(X_test)
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", type=Path, default=ROOT / "customer_cohorts.csv")
+    parser.add_argument("--model", type=Path, default=ROOT / "churn_model.pkl")
+    parser.add_argument("--metrics", type=Path, default=ROOT / "model_metrics.json")
+    args = parser.parse_args()
+    data = pd.read_csv(args.data)
+    train = data.loc[data["split"] == "train"]
+    test = data.loc[data["split"] == "test"]
+    metrics = {
+        "train_customers": len(train),
+        "test_customers": len(test),
+        "test_inactivity_rate": float(test[TARGET].mean()),
+        "median_test_orders": float(test["order_count"].median()),
+        "models": {},
+    }
+    for name, columns, model in [
+        ("prior_baseline", FEATURES, DummyClassifier(strategy="prior")),
+        ("recency_only", ["days_since_purchase"], logistic_model()),
+        ("recency_and_spend", ["days_since_purchase", "total_spend"], logistic_model()),
+        ("rfm", FEATURES, logistic_model()),
+    ]:
+        model.fit(train[columns], train[TARGET])
+        scores = model.predict_proba(test[columns])[:, 1]
+        metrics["models"][name] = {
+            "roc_auc": roc_auc_score(test[TARGET], scores),
+            "average_precision": average_precision_score(test[TARGET], scores),
+            "accuracy_at_half": accuracy_score(test[TARGET], scores >= 0.5),
+            "brier": brier_score_loss(test[TARGET], scores),
+        }
+        if name == "rfm":
+            joblib.dump(model, args.model, compress=3)
 
-# ACT 6: EVALUATE ACCURACY
-# We compare the model's predictions against the actual real-world answers
-accuracy = accuracy_score(y_test, predictions)
-print(f"Model Accuracy: {accuracy * 100:.2f}%")
+    report = json.dumps(metrics, indent=2)
+    args.metrics.write_text(report + "\n", encoding="utf-8")
+    print(report)
 
-# ACT 7: SAVE THE MODEL
-# We export the trained brain to a .pkl file so we can connect it to your web API later
-print("Saving the trained model...")
-joblib.dump(model, 'backend/churn_model.pkl')
-print("Success! Model saved to backend/churn_model.pkl")
+
+if __name__ == "__main__":
+    main()

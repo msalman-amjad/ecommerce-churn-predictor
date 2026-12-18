@@ -8,3 +8,6 @@ __pycache__/
 frontend/node_modules/
 .env
 .DS_Store
+backend/customer_cohorts.csv
+frontend/.env.local
+*.xlsx

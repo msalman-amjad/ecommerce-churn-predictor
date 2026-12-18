@@ -1,0 +1,32 @@
+{
+  "train_customers": 2659,
+  "test_customers": 2772,
+  "test_inactivity_rate": 0.39285714285714285,
+  "median_test_orders": 2.0,
+  "models": {
+    "prior_baseline": {
+      "roc_auc": 0.5,
+      "average_precision": 0.39285714285714285,
+      "accuracy_at_half": 0.6071428571428571,
+      "brier": 0.2498794349798221
+    },
+    "recency_only": {
+      "roc_auc": 0.6578606788459324,
+      "average_precision": 0.5450322497190129,
+      "accuracy_at_half": 0.5822510822510822,
+      "brier": 0.2386877069634299
+    },
+    "recency_and_spend": {
+      "roc_auc": 0.7146515116050038,
+      "average_precision": 0.5781327762504447,
+      "accuracy_at_half": 0.6533189033189033,
+      "brier": 0.21920632292135944
+    },
+    "rfm": {
+      "roc_auc": 0.7267620296302845,
+      "average_precision": 0.5810406845432118,
+      "accuracy_at_half": 0.658008658008658,
+      "brier": 0.21261212796968668
+    }
+  }
+}

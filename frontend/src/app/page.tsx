@@ -15,7 +15,7 @@ import {
 interface FormData {
   days_since_purchase: string;
   total_spend: string;
-  subscription_type: string;
+  order_count: string;
 }
 
 export default function Home() {
@@ -25,7 +25,7 @@ export default function Home() {
   const [formData, setFormData] = useState<FormData>({
     days_since_purchase: "",
     total_spend: "",
-    subscription_type: "0",
+    order_count: "",
   });
   const [prediction, setPrediction] = useState<number | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
@@ -39,7 +39,10 @@ export default function Home() {
   const [batchError, setBatchError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const API_URL = "https://ecommerce-churn-predictor-lsvw.onrender.com/";
+  const defaultApiUrl = process.env.NODE_ENV === "production"
+    ? "https://ecommerce-churn-predictor-lsvw.onrender.com/predict"
+    : "http://127.0.0.1:8000/predict";
+  const API_URL = process.env.NEXT_PUBLIC_PREDICTION_API_URL || defaultApiUrl;
 
   // --- MANUAL ENTRY LOGIC ---
   const handleManualSubmit = async (e: FormEvent<HTMLFormElement>) => {
@@ -54,9 +57,9 @@ export default function Home() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          days_since_purchase: parseFloat(formData.days_since_purchase),
+          days_since_purchase: Number(formData.days_since_purchase),
           total_spend: parseFloat(formData.total_spend),
-          subscription_type: parseInt(formData.subscription_type),
+          order_count: Number(formData.order_count),
         }),
       });
 
@@ -65,7 +68,7 @@ export default function Home() {
       setPrediction(data.churn_prediction);
     } catch (error) {
       console.error("Error communicating with the API:", error);
-      setErrorMsg("Connecting to backend... Free tier servers may take up to 30s to wake up.");
+      setErrorMsg("Prediction unavailable. Check the API connection and try again.");
     } finally {
       setLoading(false);
     }
@@ -77,8 +80,8 @@ export default function Home() {
     const data = [{
       "Days Since Purchase": lastSubmitted.days_since_purchase,
       "Total Spend": lastSubmitted.total_spend,
-      "Subscription Type": lastSubmitted.subscription_type === "1" ? "Premium" : "Basic",
-      "Risk of Churn": prediction === 1 ? "High" : "Low",
+      "Order Count": lastSubmitted.order_count,
+      "90-Day Inactivity Risk": prediction === 1 ? "High" : "Low",
       "Churn Prediction Code": prediction
     }];
 
@@ -106,7 +109,7 @@ export default function Home() {
       const workbook = XLSX.read(data, { type: "array" });
       const firstSheetName = workbook.SheetNames[0];
       const worksheet = workbook.Sheets[firstSheetName];
-      const jsonData = XLSX.utils.sheet_to_json<any>(worksheet);
+      const jsonData = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet);
 
       if (jsonData.length === 0) {
         throw new Error("The uploaded Excel file is empty.");
@@ -118,22 +121,25 @@ export default function Home() {
       for (let i = 0; i < jsonData.length; i++) {
         const row = jsonData[i];
         
-        // Try to flexibly map column names
-        const getVal = (keys: string[]) => {
-          const key = Object.keys(row).find(k => keys.includes(k.toLowerCase().trim().replace(/_/g, ' ')));
-          return key ? row[key] : 0;
+        const getNumber = (aliases: string[]) => {
+          const key = Object.keys(row).find((column) =>
+            aliases.includes(column.toLowerCase().trim().replace(/_/g, " "))
+          );
+          const value = key ? row[key] : undefined;
+          if (typeof value === "number") return value;
+          return typeof value === "string" && value.trim() ? Number(value) : NaN;
         };
 
-        const days = parseFloat(getVal(['days since purchase', 'days_since_purchase', 'days inactive', 'days'])) || 0;
-        const spend = parseFloat(getVal(['total spend', 'total_spend', 'spend', 'amount'])) || 0;
-        let subType = getVal(['subscription type', 'subscription_type', 'subscription', 'tier']);
-        
-        // Map string 'Premium'/'Basic' to 1/0 if necessary
-        let subTypeInt = 0;
-        if (typeof subType === 'string') {
-          subTypeInt = subType.toLowerCase().includes('premium') ? 1 : 0;
-        } else {
-          subTypeInt = parseInt(subType) || 0;
+        const days = getNumber(["days since purchase", "days inactive", "days"]);
+        const spend = getNumber(["total spend", "total spend (gbp)", "spend"]);
+        const orders = getNumber(["order count", "purchase frequency", "order frequency", "frequency"]);
+
+        if (!Number.isInteger(days) || days < 0 || days > 180 ||
+            !Number.isFinite(spend) || spend <= 0 ||
+            !Number.isInteger(orders) || orders < 1) {
+          results.push({ ...row, "90-Day Inactivity Risk": "Invalid or missing inputs" });
+          setBatchProgress({ current: i + 1, total: jsonData.length });
+          continue;
         }
 
         try {
@@ -143,7 +149,7 @@ export default function Home() {
             body: JSON.stringify({
               days_since_purchase: days,
               total_spend: spend,
-              subscription_type: subTypeInt,
+              order_count: orders,
             }),
           });
           
@@ -151,13 +157,13 @@ export default function Home() {
             const predData = await response.json();
             results.push({
               ...row,
-              "Risk of Churn": predData.churn_prediction === 1 ? "High Risk" : "Low Risk",
+              "90-Day Inactivity Risk": predData.churn_prediction === 1 ? "High Risk" : "Low Risk",
             });
           } else {
-            results.push({ ...row, "Risk of Churn": "Error" });
+            results.push({ ...row, "90-Day Inactivity Risk": "Error" });
           }
-        } catch (e) {
-          results.push({ ...row, "Risk of Churn": "API Error" });
+        } catch {
+          results.push({ ...row, "90-Day Inactivity Risk": "API Error" });
         }
         
         setBatchProgress({ current: i + 1, total: jsonData.length });
@@ -173,9 +179,9 @@ export default function Home() {
       setFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
 
-    } catch (error: any) {
+    } catch (error) {
       console.error(error);
-      setBatchError(error.message || "An error occurred while processing the file.");
+      setBatchError(error instanceof Error ? error.message : "An error occurred while processing the file.");
     } finally {
       setBatchLoading(false);
     }
@@ -200,12 +206,12 @@ export default function Home() {
         <h1 className="text-5xl md:text-7xl font-extrabold tracking-tight mb-6">
           Predict Customer <br className="hidden md:block" />
           <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 via-purple-400 to-indigo-400 animate-gradient-x">
-            Churn with Precision
+            90-Day Purchase Inactivity
           </span>
         </h1>
         <p className="text-lg text-gray-400 max-w-2xl mx-auto leading-relaxed">
           Upload your customer data or enter metrics manually. Our advanced machine learning model 
-          analyzes purchase history and engagement to identify high-risk accounts before they leave.
+          uses historical retail orders to estimate the chance of no purchase in the next 90 days.
         </p>
       </header>
 
@@ -255,7 +261,7 @@ export default function Home() {
                 <div className="space-y-1.5">
                   <label className="block text-sm font-medium text-gray-300">Days Since Last Purchase</label>
                   <input
-                    type="number" min="0" max="365" required
+                    type="number" min="0" max="180" required
                     className="w-full p-3.5 rounded-xl bg-gray-950/80 border border-gray-800 text-gray-100 placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-all"
                     placeholder="e.g., 14"
                     value={formData.days_since_purchase}
@@ -264,13 +270,13 @@ export default function Home() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="block text-sm font-medium text-gray-300">Total Spend ($)</label>
+                  <label className="block text-sm font-medium text-gray-300">Total Spend in Last 180 Days (GBP)</label>
                   <div className="relative">
                     <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
-                      <span className="text-gray-500 font-medium">$</span>
+                      <span className="text-gray-500 font-medium">£</span>
                     </div>
                     <input
-                      type="number" step="0.01" min="0" required
+                      type="number" step="0.01" min="0.01" required
                       className={`w-full p-3.5 pl-9 rounded-xl bg-gray-950/80 border text-gray-100 placeholder-gray-600 focus:outline-none focus:ring-2 transition-all ${
                         isHighSpend 
                           ? 'border-amber-500/50 focus:border-amber-500 focus:ring-amber-500/50' 
@@ -284,15 +290,20 @@ export default function Home() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="block text-sm font-medium text-gray-300">Subscription Tier</label>
-                  <select
-                    className="w-full p-3.5 rounded-xl bg-gray-950/80 border border-gray-800 text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-all cursor-pointer"
-                    value={formData.subscription_type}
-                    onChange={(e) => setFormData({ ...formData, subscription_type: e.target.value })}
-                  >
-                    <option value="0">Basic Plan</option>
-                    <option value="1">Premium Plan</option>
-                  </select>
+                  <label htmlFor="order-count" className="block text-sm font-medium text-gray-300">
+                    Orders in Last 180 Days
+                  </label>
+                  <input
+                    id="order-count"
+                    type="number"
+                    min="1"
+                    step="1"
+                    required
+                    className="w-full p-3.5 rounded-xl bg-gray-950/80 border border-gray-800 text-gray-100 focus:outline-none focus:border-indigo-500"
+                    placeholder="Enter the number of distinct orders"
+                    value={formData.order_count}
+                    onChange={(e) => setFormData({ ...formData, order_count: e.target.value })}
+                  />
                 </div>
 
                 <button
@@ -330,7 +341,7 @@ export default function Home() {
                         </div>
                         <div>
                           <h3 className={`text-lg font-bold ${prediction === 1 ? 'text-red-400' : 'text-emerald-400'}`}>
-                            {prediction === 1 ? "High Risk: Likely to Churn" : "Low Risk: Likely to Stay"}
+                            {prediction === 1 ? "Higher 90-Day Inactivity Risk" : "Lower 90-Day Inactivity Risk"}
                           </h3>
                         </div>
                       </div>
@@ -390,7 +401,7 @@ export default function Home() {
                       </div>
                       <h3 className="text-lg font-medium text-gray-200">Upload Excel Data</h3>
                       <p className="text-sm text-gray-500 mt-2 max-w-[200px]">
-                        Drag and drop your .xlsx or .csv file here, or click to browse.
+                        Upload an .xlsx or .csv with days_since_purchase, order_count, and total_spend in GBP.
                       </p>
                     </>
                   )}
