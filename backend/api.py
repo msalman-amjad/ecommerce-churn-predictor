@@ -1,46 +1,35 @@
-from fastapi import FastAPI
-from pydantic import BaseModel
-from fastapi.middleware.cors import CORSMiddleware
+import os
+from pathlib import Path
+
 import joblib
 import pandas as pd
-import os
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 
-# ACT 1: INITIALIZE THE API AND LOAD THE MODEL
-app = FastAPI()
+app = FastAPI(title="Retail purchase inactivity")
+origins = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"], 
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=[origin.strip() for origin in origins.split(",") if origin.strip()],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
 )
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-MODEL_PATH = os.path.join(BASE_DIR, "churn_model.pkl")
-
-print(f"Loading model from: {MODEL_PATH}")
-model = joblib.load(MODEL_PATH)
+model = joblib.load(Path(__file__).with_name("churn_model.pkl"))
 
 
-# ACT 2: DEFINE THE INPUT DATA STRUCTURE
-# This forces the frontend to send exactly these three pieces of data
 class CustomerData(BaseModel):
-    days_since_purchase: float
-    total_spend: float
-    subscription_type: int
+    days_since_purchase: int = Field(ge=0, le=180)
+    order_count: int = Field(ge=1)
+    total_spend: float = Field(gt=0, allow_inf_nan=False)
 
-# ACT 3: CREATE THE PREDICTION ENDPOINT
-# When the frontend sends a POST request to this URL, this function runs
-@app.post("/")
+
+@app.post("/predict")
 def predict_churn(data: CustomerData):
-    # Convert the incoming web data into a Pandas DataFrame that the model can read
-    input_data = pd.DataFrame([{
-        'days_since_purchase': data.days_since_purchase,
-        'total_spend': data.total_spend,
-        'subscription_type': data.subscription_type
-    }])
-    
-    # Feed the data into the loaded pickle file to get a prediction
-    prediction = model.predict(input_data)
-    
-    # Return a JSON response back to the frontend (0 = will stay, 1 = will churn)
-    return {"churn_prediction": int(prediction[0])}
+    inputs = pd.DataFrame([data.model_dump()], columns=model.feature_names_in_)
+    probability = float(model.predict_proba(inputs)[0, 1])
+    return {
+        "churn_prediction": int(probability >= 0.5),
+        "inactivity_probability": probability,
+        "horizon_days": 90,
+    }

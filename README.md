@@ -1,21 +1,40 @@
 # E-Commerce Churn Predictor
 
-A coursework-style churn prediction demo with a logistic regression model, a FastAPI backend, and a Next.js frontend. The web app supports individual predictions and batch uploads with Excel export.
+This project estimates the chance that an existing customer makes **no purchase in the next 90 days**. The web app supports single predictions and spreadsheet uploads. The API serves a scikit-learn logistic regression trained on historical orders from a UK online retailer.
 
-## Run the API
+## Data and evaluation
 
-Use a Python environment and run these commands from the repository root:
+Source: [UCI Online Retail](https://archive.ics.uci.edu/dataset/352/online-retail), Daqing Chen, DOI [10.24432/C5BW33](https://doi.org/10.24432/C5BW33), CC BY 4.0. Download and unzip the official workbook. The code excludes rows with no customer ID, cancelled invoices, and nonpositive quantities or prices.
+
+The model uses the 180 days before each cutoff to compute three features:
+
+| Input | Meaning |
+| --- | --- |
+| `days_since_purchase` | Whole days since the most recent qualifying purchase |
+| `order_count` | Frequency, the number of distinct invoices during the lookback |
+| `total_spend` | Sum of quantity × unit price in GBP during the lookback |
+
+The training cutoff is June 1, 2011 (2,659 customers). The test cutoff is September 1, 2011 (2,772 customers). Label windows are separate, and test inputs use only activity prior to their cutoff. Some customers are present in both snapshots, which reflects the task of scoring an existing customer base. Inactivity is a proxy for churn. It can include customers who purchase again after the 90-day horizon.
+
+| Model | Test ROC-AUC | Test average precision |
+| --- | ---: | ---: |
+| Constant prior | 0.500 | 0.393 |
+| Recency only | 0.658 | 0.545 |
+| Recency and spend | 0.715 | 0.578 |
+| Recency, frequency and spend | 0.727 | 0.581 |
+
+Adding purchase frequency improved ROC-AUC by about 0.012 over recency and spend. The typical test customer had two orders in the lookback. See [model_metrics.json](backend/model_metrics.json) for the full metrics. These results describe one historical retailer and one later cohort.
+
+## Run
+
+Use Python 3.12 for the checked-in model. From the repository root, in a virtual environment:
 
 ```sh
 python -m pip install -r requirements.txt
 python -m uvicorn backend.api:app --reload
 ```
 
-Open the local [API documentation](http://127.0.0.1:8000/docs). `POST /` accepts `days_since_purchase`, `total_spend`, and `subscription_type` (0 for Basic, 1 for Premium). It returns `churn_prediction` (0 or 1).
-
-## Run the frontend
-
-Use Node.js 20.9 or newer. From the repository root:
+Open [the API docs](http://127.0.0.1:8000/docs). In a second terminal:
 
 ```sh
 cd frontend
@@ -23,17 +42,13 @@ npm ci
 npm run dev
 ```
 
-Open <http://localhost:3000>. The frontend uses the hosted Render API by default. For an entirely local run, set the `API_URL` constant in [frontend/src/app/page.tsx](frontend/src/app/page.tsx) to `http://127.0.0.1:8000/` before starting the frontend.
+Open <http://localhost:3000>. Upload a CSV or Excel sheet with `days_since_purchase`, `order_count`, and `total_spend`. Enter spend in GBP. For a deployed frontend set `NEXT_PUBLIC_PREDICTION_API_URL` to the deployed API's complete `/predict` URL and set `CORS_ORIGINS` on the server to the deployed frontend's origin.
 
 ## Retrain
 
-From the repository root, run:
-
 ```sh
-python backend/01_data_preprocessing.py
+python backend/01_data_preprocessing.py "/path/to/Online Retail.xlsx"
 python backend/02_model_training.py
 ```
 
-The first script reads `backend/dataset_5000.csv` and writes `backend/cleaned_dataset.csv`. The second trains on an 80/20 split, prints holdout accuracy, and saves `backend/churn_model.pkl`. That score describes the bundled data and split. Evaluate on representative customer data before using predictions for retention decisions.
-
-To build the API image, run `docker build -f DockerFile -t churn-api .` from the root. The image runs Uvicorn on port 7860.
+The UCI release is a fixed historical snapshot. Retraining is useful when a newer set of orders has a complete 90-day outcome window. Keep outcome windows separate when comparing models.
